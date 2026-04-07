@@ -54,12 +54,12 @@ module parc_CoreCtrl
   input         muldivresp_val,
   output        muldivresp_rdy,
   output        muldiv_stall_mult1,
-  output  [2:0] dmemresp_mux_sel_X1hl,
+  output reg [2:0] dmemresp_mux_sel_X1hl,
   output        dmemresp_queue_en_X1hl,
-  output        dmemresp_queue_val_X1hl,
-  output        muldiv_mux_sel_X3hl,
-  output        execute_mux_sel_X3hl,
-  output        memex_mux_sel_X1hl,
+  output reg    dmemresp_queue_val_X1hl,
+  output reg    muldiv_mux_sel_X3hl,
+  output reg    execute_mux_sel_X3hl,
+  output reg    memex_mux_sel_X1hl,
   output        rfA_wen_out_Whl,
   output  [4:0] rfA_waddr_Whl,
   output        rfB_wen_out_Whl,
@@ -81,7 +81,7 @@ module parc_CoreCtrl
 
   // CP0 Status
 
-  output [31:0] cp0_status
+  output reg [31:0] cp0_status
 );
 
   //----------------------------------------------------------------------
@@ -215,8 +215,7 @@ module parc_CoreCtrl
   reg [31:0] ir1_Dhl;
   reg        bubble_Dhl;
 
-  wire squash_first_D_inst =
-    (inst_val_Dhl && !stall_0_Dhl && stall_1_Dhl);
+  // squash_first_D_inst not needed for Part 1
 
   always @ ( posedge clk ) begin
     if ( reset ) begin
@@ -568,29 +567,48 @@ module parc_CoreCtrl
 
   end
 
-  // Steering Logic
+  // Active control signal set (steered between cs0 and cs1)
 
-  always @(*)
-  begin
-    
-    if ( steering_mux_sel == 1'b0 )
-    begin
+  wire [cs_sz-1:0] csA = steering_mux_sel ? cs1 : cs0;
 
-    end
-    else if ( steering_mux_sel == 1'b1 )
-    begin
+  // Steering register: alternates between issuing ir0 (sel=0) and ir1 (sel=1)
 
+  reg steering_mux_sel;
+
+  // "Real" stall = pipeline blockage (not the steering stall)
+  wire stall_real_Dhl;
+
+  always @(posedge clk) begin
+    if (reset || squash_Dhl) begin
+      steering_mux_sel <= 1'b0;
+    end else if (!stall_real_Dhl && inst_val_Dhl) begin
+      if (steering_mux_sel == 1'b0 && brj_taken_Dhl) begin
+        // ir0 is a jump/branch taken in D, skip ir1
+        steering_mux_sel <= 1'b0;
+      end else begin
+        steering_mux_sel <= ~steering_mux_sel;
+      end
+    end else if (!stall_Dhl) begin
+      // Bubble flowing through, reset
+      steering_mux_sel <= 1'b0;
     end
   end
 
+  // Steering output assignments
+  assign instA_Dhl = steering_mux_sel ? ir1_Dhl : ir0_Dhl;
+  assign instB_Dhl = 32'h00000000; // Pipeline B not used in Part 1
+  assign pc_offset_mux_sel_Dhl = steering_mux_sel;
+  // sel=0: ir0 at PC, use pc+4 for branch/jump targets
+  // sel=1: ir1 at PC+4, use pc+8 for branch/jump targets
+
   // Jump and Branch Controls
 
-  wire       brj_taken_Dhl = ( inst_val_Dhl && cs0[`PARC_INST_MSG_J_EN] );
-  wire [2:0] br_sel_Dhl    = cs0[`PARC_INST_MSG_BR_SEL];
+  wire       brj_taken_Dhl = ( inst_val_Dhl && csA[`PARC_INST_MSG_J_EN] );
+  wire [2:0] br_sel_Dhl    = csA[`PARC_INST_MSG_BR_SEL];
 
   // PC Mux Select
 
-  wire [1:0] pc_mux_sel_Dhl = cs0[`PARC_INST_MSG_PC_SEL];
+  wire [1:0] pc_mux_sel_Dhl = csA[`PARC_INST_MSG_PC_SEL];
 
   // Operand Bypassing Logic
 
@@ -605,6 +623,17 @@ module parc_CoreCtrl
 
   wire       rs1_en_Dhl    = cs1[`PARC_INST_MSG_RS_EN];
   wire       rt1_en_Dhl    = cs1[`PARC_INST_MSG_RT_EN];
+
+  // Pipeline A/B wire aliases for bypass logic
+  wire rfA_wen_X0hl = rf0_wen_X0hl;
+  wire [4:0] rfA_waddr_X0hl = rf0_waddr_X0hl;
+  wire rfA_wen_X1hl = rf0_wen_X1hl;
+  wire [4:0] rfA_waddr_X1hl = rf0_waddr_X1hl;
+  wire rfA_wen_X2hl = rf0_wen_X2hl;
+  wire [4:0] rfA_waddr_X2hl = rf0_waddr_X2hl;
+  wire rfA_wen_X3hl = rf0_wen_X3hl;
+  wire [4:0] rfA_waddr_X3hl = rf0_waddr_X3hl;
+  wire rfA_wen_Whl = rf0_wen_Whl;
 
   // For Part 2 and Optionaly Part 1, replace the following control logic with a scoreboard
 
@@ -729,9 +758,9 @@ module parc_CoreCtrl
                          && inst_val_Whl;
 
 
-  // Operand Bypass Mux Select
+  // Operand Bypass Mux Select (internal signals)
 
-  assign op00_byp_mux_sel_Dhl
+  wire [3:0] op00_byp_mux_sel_Dhl
     = (rs0_AX0_byp_Dhl) ? am_AX0_byp
     : (rs0_AX1_byp_Dhl) ? am_AX1_byp
     : (rs0_AX2_byp_Dhl) ? am_AX2_byp
@@ -739,7 +768,7 @@ module parc_CoreCtrl
     : (rs0_AW_byp_Dhl)  ? am_AW_byp
     :                    am_r0;
 
-  assign op01_byp_mux_sel_Dhl
+  wire [3:0] op01_byp_mux_sel_Dhl
     = (rt0_AX0_byp_Dhl) ? bm_AX0_byp
     : (rt0_AX1_byp_Dhl) ? bm_AX1_byp
     : (rt0_AX2_byp_Dhl) ? bm_AX2_byp
@@ -747,7 +776,7 @@ module parc_CoreCtrl
     : (rt0_AW_byp_Dhl)  ? bm_AW_byp
     :                     bm_r1;
 
-  assign op10_byp_mux_sel_Dhl
+  wire [3:0] op10_byp_mux_sel_Dhl
     = (rs1_AX0_byp_Dhl) ? am_AX0_byp
     : (rs1_AX1_byp_Dhl) ? am_AX1_byp
     : (rs1_AX2_byp_Dhl) ? am_AX2_byp
@@ -755,7 +784,7 @@ module parc_CoreCtrl
     : (rs1_AW_byp_Dhl) ? am_AW_byp
     :                    am_r0;
 
-  assign op11_byp_mux_sel_Dhl
+  wire [3:0] op11_byp_mux_sel_Dhl
     = (rt1_AX0_byp_Dhl) ? bm_AX0_byp
     : (rt1_AX1_byp_Dhl) ? bm_AX1_byp
     : (rt1_AX2_byp_Dhl) ? bm_AX2_byp
@@ -763,60 +792,64 @@ module parc_CoreCtrl
     : (rt1_AW_byp_Dhl) ? bm_AW_byp
     :                    bm_r1;
 
-  // Operand Mux Select
+  // Steered bypass mux select outputs
+  assign opA0_byp_mux_sel_Dhl = steering_mux_sel ? op10_byp_mux_sel_Dhl : op00_byp_mux_sel_Dhl;
+  assign opA1_byp_mux_sel_Dhl = steering_mux_sel ? op11_byp_mux_sel_Dhl : op01_byp_mux_sel_Dhl;
+  assign opB0_byp_mux_sel_Dhl = 4'd0;
+  assign opB1_byp_mux_sel_Dhl = 4'd0;
 
-  wire [1:0] op00_mux_sel_Dhl = cs0[`PARC_INST_MSG_OP0_SEL];
-  wire [2:0] op01_mux_sel_Dhl = cs0[`PARC_INST_MSG_OP1_SEL];
-
-  wire [1:0] op10_mux_sel_Dhl = cs1[`PARC_INST_MSG_OP0_SEL];
-  wire [2:0] op11_mux_sel_Dhl = cs1[`PARC_INST_MSG_OP1_SEL];
+  // Steered operand mux select outputs
+  assign opA0_mux_sel_Dhl = csA[`PARC_INST_MSG_OP0_SEL];
+  assign opA1_mux_sel_Dhl = csA[`PARC_INST_MSG_OP1_SEL];
+  assign opB0_mux_sel_Dhl = 2'd0;
+  assign opB1_mux_sel_Dhl = 3'd0;
 
   // ALU Function
 
-  wire [3:0] alu0_fn_Dhl = cs0[`PARC_INST_MSG_ALU_FN];
+  wire [3:0] alu0_fn_Dhl = csA[`PARC_INST_MSG_ALU_FN];
 
   // Muldiv Function
 
-  wire [2:0] muldivreq_msg_fn_Dhl = cs0[`PARC_INST_MSG_MULDIV_FN];
+  assign muldivreq_msg_fn_Dhl = csA[`PARC_INST_MSG_MULDIV_FN];
 
   // Muldiv Controls
 
-  wire muldivreq_val_Dhl = cs0[`PARC_INST_MSG_MULDIV_EN];
+  wire muldivreq_val_Dhl = csA[`PARC_INST_MSG_MULDIV_EN];
 
   // Muldiv Mux Select
 
-  wire muldiv_mux_sel_Dhl = cs0[`PARC_INST_MSG_MULDIV_SEL];
+  wire muldiv_mux_sel_Dhl = csA[`PARC_INST_MSG_MULDIV_SEL];
 
   // Execute Mux Select
 
-  wire execute_mux_sel_Dhl = cs0[`PARC_INST_MSG_MULDIV_EN];
+  wire execute_mux_sel_Dhl = csA[`PARC_INST_MSG_MULDIV_EN];
 
-  wire       is_load_Dhl         = ( cs0[`PARC_INST_MSG_MEM_REQ] == ld );
+  wire       is_load_Dhl         = ( csA[`PARC_INST_MSG_MEM_REQ] == ld );
 
-  wire       dmemreq_msg_rw_Dhl  = ( cs0[`PARC_INST_MSG_MEM_REQ] == st );
-  wire [1:0] dmemreq_msg_len_Dhl = cs0[`PARC_INST_MSG_MEM_LEN];
-  wire       dmemreq_val_Dhl     = ( cs0[`PARC_INST_MSG_MEM_REQ] != nr );
+  wire       dmemreq_msg_rw_Dhl  = ( csA[`PARC_INST_MSG_MEM_REQ] == st );
+  wire [1:0] dmemreq_msg_len_Dhl = csA[`PARC_INST_MSG_MEM_LEN];
+  wire       dmemreq_val_Dhl     = ( csA[`PARC_INST_MSG_MEM_REQ] != nr );
 
   // Memory response mux select
 
-  wire [2:0] dmemresp_mux_sel_Dhl = cs0[`PARC_INST_MSG_MEM_SEL];
+  wire [2:0] dmemresp_mux_sel_Dhl = csA[`PARC_INST_MSG_MEM_SEL];
 
   // Writeback Mux Select
 
-  wire memex_mux_sel_Dhl = cs0[`PARC_INST_MSG_WB_SEL];
+  wire memex_mux_sel_Dhl = csA[`PARC_INST_MSG_WB_SEL];
 
   // Register Writeback Controls
 
-  wire rf0_wen_Dhl         = cs0[`PARC_INST_MSG_RF_WEN];
-  wire [4:0] rf0_waddr_Dhl = cs0[`PARC_INST_MSG_RF_WADDR];
+  wire rf0_wen_Dhl         = csA[`PARC_INST_MSG_RF_WEN];
+  wire [4:0] rf0_waddr_Dhl = csA[`PARC_INST_MSG_RF_WADDR];
 
   // Coprocessor write enable
 
-  wire cp0_wen_Dhl = cs0[`PARC_INST_MSG_CP0_WEN];
+  wire cp0_wen_Dhl = csA[`PARC_INST_MSG_CP0_WEN];
 
   // Coprocessor register specifier
 
-  wire [4:0] cp0_addr_Dhl = inst0_rd_Dhl;
+  wire [4:0] cp0_addr_Dhl = steering_mux_sel ? inst1_rd_Dhl : inst0_rd_Dhl;
 
   //----------------------------------------------------------------------
   // Squash and Stall Logic
@@ -913,13 +946,22 @@ module parc_CoreCtrl
                               && ( rt1_addr_Dhl == rfA_waddr_X1hl )
                               && ( rfA_waddr_X1hl != 5'd0 ) && is_load_X1hl ) );
 
+  // Steered stall signals
+  wire stall_muldiv_use_Dhl = steering_mux_sel ? stall_1_muldiv_use_Dhl : stall_0_muldiv_use_Dhl;
+  wire stall_load_use_Dhl   = steering_mux_sel ? stall_1_load_use_Dhl   : stall_0_load_use_Dhl;
+
+  // "Real" stall = pipeline blocked (muldiv, load-use, downstream)
+  assign stall_real_Dhl = stall_X0hl || stall_muldiv_use_Dhl || stall_load_use_Dhl;
+
+  // Steering stall: when issuing ir0 (sel=0), stall front-end to keep ir1
+  // Unless ir0 is a jump/branch taken in D stage or there's a real stall
+  wire stall_steering_Dhl = inst_val_Dhl && !steering_mux_sel && !brj_taken_Dhl && !stall_real_Dhl;
+
   // Aggregate Stall Signal
+  assign stall_Dhl = stall_real_Dhl || stall_steering_Dhl;
 
-  wire stall_Dhl = (stall_X0hl || stall_0_muldiv_use_Dhl || stall_0_load_use_Dhl);
-
-  // Next bubble bit
-
-  wire bubble_sel_Dhl  = ( squash_Dhl || stall_0_Dhl );
+  // Next bubble bit (only real stalls generate bubbles, not steering stall)
+  wire bubble_sel_Dhl  = ( squash_Dhl || stall_real_Dhl );
   wire bubble_next_Dhl = ( !bubble_sel_Dhl ) ? bubble_Dhl
                        : ( bubble_sel_Dhl )  ? 1'b1
                        :                       1'bx;
@@ -992,7 +1034,7 @@ module parc_CoreCtrl
 
   assign muldivreq_val = muldivreq_val_Dhl && inst_val_Dhl;
   assign muldivresp_rdy = 1'b1;
-  wire muldiv_stall_mult1 = stall_X1hl;
+  assign muldiv_stall_mult1 = stall_X1hl;
 
   // Only send a valid dmem request if not stalled
 
@@ -1063,8 +1105,8 @@ module parc_CoreCtrl
   reg        is_load_X1hl;
   reg        is_muldiv_X1hl;
   reg        dmemreq_val_X1hl;
-  reg  [2:0] dmemresp_mux_sel_X1hl;
-  reg        memex_mux_sel_X1hl;
+  // dmemresp_mux_sel_X1hl declared as output reg
+  // memex_mux_sel_X1hl declared as output reg
   reg        execute_mux_sel_X1hl;
   reg        muldiv_mux_sel_X1hl;
   reg        rf0_wen_X1hl;
@@ -1128,7 +1170,7 @@ module parc_CoreCtrl
 
   // Aggregate Stall Signal
 
-  wire stall_X1hl = ( stall_imem_X1hl || stall_dmem_X1hl );
+  assign stall_X1hl = ( stall_imem_X1hl || stall_dmem_X1hl );
 
   // Next bubble bit
 
@@ -1143,7 +1185,7 @@ module parc_CoreCtrl
 
   reg [31:0] ir0_X2hl;
   reg        is_muldiv_X2hl;
-  reg        dmemresp_queue_val_X1hl;
+  // dmemresp_queue_val_X1hl declared as output reg
   reg        rf0_wen_X2hl;
   reg  [4:0] rf0_waddr_X2hl;
   reg        cp0_wen_X2hl;
@@ -1188,7 +1230,7 @@ module parc_CoreCtrl
 
   // Dummy Stall Signal
 
-  wire stall_X2hl = 1'b0;
+  assign stall_X2hl = 1'b0;
 
   // Next bubble bit
 
@@ -1207,8 +1249,8 @@ module parc_CoreCtrl
   reg  [4:0] rf0_waddr_X3hl;
   reg        cp0_wen_X3hl;
   reg  [4:0] cp0_addr_X3hl;
-  reg        execute_mux_sel_X3hl;
-  reg        muldiv_mux_sel_X3hl;
+  // execute_mux_sel_X3hl declared as output reg
+  // muldiv_mux_sel_X3hl declared as output reg
 
   reg        bubble_X3hl;
 
@@ -1246,7 +1288,7 @@ module parc_CoreCtrl
 
   // Dummy Stall Signal
 
-  wire stall_X3hl = 1'b0;
+  assign stall_X3hl = 1'b0;
 
   // Next bubble bit
 
@@ -1294,12 +1336,36 @@ module parc_CoreCtrl
 
   // Only set register file wen if stage is valid
 
-  assign rf0_wen_out_Whl = ( inst_val_Whl && !stall_Whl && rf0_wen_Whl );
+  wire rf0_wen_out_Whl = ( inst_val_Whl && !stall_Whl && rf0_wen_Whl );
+
+  // Pipeline A writeback outputs
+  assign rfA_wen_out_Whl = rf0_wen_out_Whl;
+  assign rfA_waddr_Whl   = rf0_waddr_Whl;
+
+  // Pipeline B writeback outputs (not used in Part 1)
+  assign rfB_wen_out_Whl = 1'b0;
+  assign rfB_waddr_Whl   = 5'd0;
+
+  // ALU function outputs
+  assign aluA_fn_X0hl = alu0_fn_X0hl;
+  assign aluB_fn_X0hl = 4'd0; // Pipeline B not used in Part 1
 
   // Dummy squash and stall signals
 
   wire squash_Whl = 1'b0;
-  wire stall_Whl  = 1'b0;
+  assign stall_Whl  = 1'b0;
+
+  // Pipeline instruction register aliases for disassembly
+  wire [31:0] irA_X0hl = ir0_X0hl;
+  wire [31:0] irA_X1hl = ir0_X1hl;
+  wire [31:0] irA_X2hl = ir0_X2hl;
+  wire [31:0] irA_X3hl = ir0_X3hl;
+  wire [31:0] irA_Whl  = ir0_Whl;
+  wire [31:0] irB_X0hl = 32'b0;
+  wire [31:0] irB_X1hl = 32'b0;
+  wire [31:0] irB_X2hl = 32'b0;
+  wire [31:0] irB_X3hl = 32'b0;
+  wire [31:0] irB_Whl  = 32'b0;
 
   //----------------------------------------------------------------------
   // Debug registers for instruction disassembly
@@ -1312,14 +1378,14 @@ module parc_CoreCtrl
   always @ ( posedge clk ) begin
     irA_debug       <= irA_Whl;
     inst_val_debug <= inst_val_Whl;
-    irB_debug       <= 32'b0; // FIXME!
+    irB_debug       <= irB_Whl;
   end
 
   //----------------------------------------------------------------------
   // Coprocessor 0
   //----------------------------------------------------------------------
 
-  reg  [31:0] cp0_status;
+  // cp0_status declared as output reg
   reg         cp0_stats;
 
   always @ ( posedge clk ) begin
@@ -1456,8 +1522,10 @@ module parc_CoreCtrl
         num_cycles = num_cycles + 1;
 
         // Count instructions for every cycle not squashed or stalled
+        // Use !stall_real_Dhl instead of !stall_Dhl so we also count
+        // instructions issued during the steering stall cycle
 
-        if ( inst_val_Dhl && !stall_Dhl ) begin
+        if ( inst_val_Dhl && !stall_real_Dhl ) begin
           num_inst = num_inst + 1;
         end
 

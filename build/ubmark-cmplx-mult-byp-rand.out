@@ -1,0 +1,11 @@
+WARNING: ../pv2byp/pv2byp-randdelay-sim.v:154: $readmemh: The behaviour for reg[...] mem[N:0]; $readmemh("...", mem); changed in the 1364-2005 standard. To avoid ambiguity, use mem[0:N] or explicit range parameters $readmemh("...", mem, start, stop);. Defaulting to 1364-2005 behavior.
+VCD info: dumpfile ubmark-cmplx-mult-rand.vcd opened for output.
+*** PASSED ***
+--------------------------------------------
+ STATS                                      
+--------------------------------------------
+ status     =          1
+ num_cycles =      32254
+ num_inst   =       2118
+ ipc        = 0.065666
+../pv2byp/pv2byp-randdelay-sim.v:335: $finish called at 466175 (1s)

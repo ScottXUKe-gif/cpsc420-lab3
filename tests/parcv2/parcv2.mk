@@ -38,5 +38,8 @@ parcv2_srcs += \
   parcv2-divu.S \
   parcv2-rem.S \
   parcv2-remu.S \
+  parcv2-waw.S \
+  parcv2-dual-nonalu.S \
+  parcv2-ssc-mul-loop.S \
 #  parcv2-mfc0.S \
 

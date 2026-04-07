@@ -1,0 +1,11 @@
+WARNING: ../pv2dualfetch/pv2dualfetch-randdelay-sim.v:183: $readmemh: The behaviour for reg[...] mem[N:0]; $readmemh("...", mem); changed in the 1364-2005 standard. To avoid ambiguity, use mem[0:N] or explicit range parameters $readmemh("...", mem, start, stop);. Defaulting to 1364-2005 behavior.
+VCD info: dumpfile ubmark-cmplx-mult-rand.vcd opened for output.
+*** PASSED ***
+--------------------------------------------
+ STATS                                      
+--------------------------------------------
+ status     =          1
+ num_cycles =      21472
+ num_inst   =       2118
+ ipc        = 0.098640
+../pv2dualfetch/pv2dualfetch-randdelay-sim.v:493: $finish called at 375015 (1s)

@@ -16,7 +16,7 @@ OUTPUT_ARCH( "mips:maven" )
 /* The ENTRY command specifies the entry point (ie. first instruction
    to execute). */
 
-ENTRY( main )
+ENTRY( _start )
 
 /*----------------------------------------------------------------------*/
 /* Sections                                                             */
@@ -33,7 +33,7 @@ SECTIONS
   }
 
   /* text: test code section */
-  . = 0x00000400;
+  . = 0x00080000;
   .text : 
   {
     *(.text)
